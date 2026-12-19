@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "policy": "dsh-plugin-naming/v1",
+  "plugin": {
+    "namespace": "local",
+    "name": "selection-translate",
+    "coordinate": "local/selection-translate",
+    "packageName": "dsh-selection-translate"
+  },
+  "names": {
+    "pluginNames": [
+      "dsh-selection-translate"
+    ],
+    "loaderIds": [
+      "local-selection-translate",
+      "local-selection-translate-preset"
+    ],
+    "services": [
+      "localSelectionTranslate"
+    ],
+    "tools": [],
+    "commands": [],
+    "skills": [],
+    "skillProviders": [],
+    "events": [],
+    "settingsNamespaces": [
+      "local-selection-translate"
+    ],
+    "routes": []
+  }
+}

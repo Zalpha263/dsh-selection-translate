@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Selection translate",
+    "description": "Select English text anywhere on the Windows desktop and stream a Chinese translation in a floating card beside it with a DSH model. During one DSH launch, translations reuse one ordinary session in the default workspace, or in Ungrouped when no default workspace is registered.",
+    "detail": "docs/DETAIL.md"
+  }
+}

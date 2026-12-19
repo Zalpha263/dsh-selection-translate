@@ -1,0 +1,70 @@
+{
+  "name": "dsh-selection-translate",
+  "version": "0.1.1",
+  "description": "划词翻译：在 Windows 桌面任意可选文字的应用中划词，用 DSH 的模型在独立浮窗里流式翻译成中文，并在默认工作区保留普通会话。",
+  "type": "module",
+  "main": "lib/index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "locale",
+    "docs",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "dsh-plugin.naming.json"
+  ],
+  "scripts": {
+    "build:helper": "node scripts/build-helper.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "translation",
+    "selection",
+    "windows",
+    "plugin"
+  ],
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zalpha263/dsh-selection-translate.git"
+  },
+  "homepage": "https://github.com/Zalpha263/dsh-selection-translate#readme",
+  "bugs": {
+    "url": "https://github.com/Zalpha263/dsh-selection-translate/issues"
+  }
+}

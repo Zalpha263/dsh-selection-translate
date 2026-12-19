@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Generated helper build outputs (run `pnpm run build:helper`)
+helper/bin/
+helper/obj/
+bin/
+
+# Packed installers
+*.tgz
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.vs/
+*.user
+*.suo

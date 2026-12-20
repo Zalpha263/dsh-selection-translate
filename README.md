@@ -2,7 +2,7 @@
 
 在 Windows 桌面的任意可选文字应用中选中英文，松开鼠标后旁边会出现“翻译”按钮。点击后，使用 DSH 的模型在独立置顶浮窗中流式显示简体中文译文，并在 DSH 中保留一个普通会话。
 
-Windows x64 · DSH `>=0.3.0-rc.4 <0.4.0` · MIT
+Windows x64 · DSH `>=0.3.0-rc.4 <0.4.0` · [MITNC-1.0](LICENSE)
 
 ## 功能
 
@@ -118,4 +118,4 @@ pnpm pack                            # 打包含 bin\win-x64 的可安装 tarbal
 
 ## License
 
-MIT，见 [LICENSE](LICENSE)。
+MITNC-1.0，见 [LICENSE](LICENSE)。

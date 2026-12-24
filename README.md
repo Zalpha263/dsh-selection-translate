@@ -2,7 +2,7 @@
 
 在 Windows 桌面的任意可选文字应用中选中英文，松开鼠标后旁边会出现“翻译”按钮。点击后，使用 DSH 的模型在独立置顶浮窗中流式显示简体中文译文，并在 DSH 中保留一个普通会话。
 
-Windows x64 · DSH `>=0.3.0-rc.4 <0.4.0` · [MITNC-1.0](LICENSE)
+Windows x64 · DSH `>=0.3.0-rc.1 <0.4.0-0` · [MITNC-1.0](LICENSE)
 
 ## 功能
 
@@ -23,14 +23,14 @@ Windows x64 · DSH `>=0.3.0-rc.4 <0.4.0` · [MITNC-1.0](LICENSE)
 
 ## 安装
 
-要求：DSH `0.3.0-rc.4` 系列、Windows x64。
+要求：DSH `>=0.3.0-rc.1 <0.4.0-0`（0.3.x 预发布与正式版）、Windows x64。兼容下限按逐个宿主契约核对 0.3.0-rc.1 发布包得出：会话控制、工作区、模型目录、LLM、工具限制、`settings.section` 槽位与 `remote.$mount` 在 rc.1 均已存在；`0.3.0-rc.1 → 0.3.0-rc.4` 相关类型声明无变化。
 
 ```powershell
 # 从 checkout 目录安装到当前 DSH profile（也可在 DSH 插件管理页选择该目录）
 dsh plugin add <path-to-dsh-selection-translate>
 
 # 或者从发布包/Tarball 安装
-dsh plugin add <path-to-dsh-selection-translate-0.1.1.tgz>
+dsh plugin add <path-to-dsh-selection-translate-0.1.2.tgz>
 ```
 
 从 GitHub 源码安装（需要 Node.js 与 .NET 10 SDK）：
@@ -119,3 +119,8 @@ pnpm pack                            # 打包含 bin\win-x64 的可安装 tarbal
 ## License
 
 MITNC-1.0，见 [LICENSE](LICENSE)。
+
+## 更新日志
+
+### v0.1.2
+- **放宽 DSH 安装兼容下限**：`engines.dsh` 与 `@deepseek-ai/dsh-typert-protocol` peer 范围改为 **`>=0.3.0-rc.1 <0.4.0-0`**（此前为 rc.4）。`lib/` 无改动；逐项核对 0.3.0-rc.1 发布包中实际使用的 Host/Client 契约，并同步开发依赖基线到 0.3.0-rc.1。

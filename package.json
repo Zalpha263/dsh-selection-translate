@@ -1,6 +1,6 @@
 {
   "name": "dsh-selection-translate",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "划词翻译：在 Windows 桌面任意可选文字的应用中划词，用 DSH 的模型在独立浮窗里流式翻译成中文，并在默认工作区保留普通会话。",
   "type": "module",
   "main": "lib/index.js",
@@ -27,7 +27,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "engines": {
-    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "dsh": {
     "bundle": {
@@ -38,11 +38,11 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.4 <0.4.0-0"
+    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4"
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1"
   },
   "keywords": [
     "dsh",

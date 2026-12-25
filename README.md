@@ -52,6 +52,7 @@ dsh plugin add .
 - 显示按钮前会检查是否存在真实文本选区；UIA 明确报告空选区时不弹按钮，并会在 650ms 内短暂重试，避免 Chromium 选区数据发布稍晚造成漏弹。
 - 普通窗口优先使用 Windows UI Automation 读取 `TextPattern.GetSelection()`；读取不到或值为空时，完整备份常见剪贴板格式，模拟 `Ctrl+C`，读取并恢复。终端使用 `Ctrl+Shift+C`。
 - **Edge / Chrome 的 PDF 窗口** 以及 **Adobe Acrobat** 绕开 UIA：前者存在选区边界漂移，后者不提供 TextPattern 选区，因此直接用原生复制文本以得到准确的首尾。
+- **Steam 客户端**（`steamwebhelper`）也走剪贴板优先：其 CEF 页面的 UIA 选区检查首次会超时、之后会把真实选区报成空，不能据此判定没有选中文字。
 - 点击按钮后才读取并发送整段文字。空白、不含 ASCII 字母或超过 `maxChars`（默认 6000）的文本会在本地被拒绝，不新建会话。
 - 翻译使用专用 `selection-translate` 预设。自动轮次开始前还会对该 Agent 加上 `tools.restrict({ allow: [] })` 和 `tools.guard(...)`，拒绝工具调用；轮次结束后解除。
 - 默认跟随 DSH 当前默认模型；可在设置页选择覆盖，通过 Agent 本地的 `model.select()` 应用到当前翻译会话，不会改动全局默认模型。
@@ -127,3 +128,4 @@ MITNC-1.0，见 [LICENSE](LICENSE)。
 ### v0.1.2
 - **放宽 DSH 安装兼容下限**：`engines.dsh` 与 `@deepseek-ai/dsh-typert-protocol` peer 范围改为 **`>=0.3.0-rc.1 <0.4.0-0`**（此前为 rc.4）。`lib/` 无改动；逐项核对 0.3.0-rc.1 发布包中实际使用的 Host/Client 契约，并同步开发依赖基线到 0.3.0-rc.1。
 - **修复 Host 半区无法加载**：Windows 下 `pnpm install` 的链接式 `node_modules` 会让 `@deepseek-ai/cordis` 找不到 `@deepseek-ai/cosmokit`，划词助手不会启动。开发安装改用 `npm install` 的平铺依赖，并改以 `package-lock.json` 锁定、移除 `pnpm-lock.yaml`。
+- **修复 Steam 选词后翻译按钮只出现一次**：Steam 的 CEF 窗口（`steamwebhelper`）UIA 选区检查首次会超时、之后会把真实选区报成空，导致预检把按钮隐藏。Steam 现与 PDF 一样走剪贴板优先，点击翻译后直接 Ctrl+C 取词并恢复剪贴板。

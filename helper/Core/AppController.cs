@@ -508,7 +508,7 @@ internal sealed class AppController : IDisposable
                 Diagnostics.Log($"preflight skipped: no text selection process={target.ProcessName} point={target.PointClass}");
                 return;
             }
-            if (clipboardFirst) Diagnostics.Log("preflight: clipboard-first PDF gesture");
+            if (clipboardFirst) Diagnostics.Log("preflight: clipboard-first gesture");
 
             if (cts.IsCancellationRequested
                 || !_enabled

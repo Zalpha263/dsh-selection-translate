@@ -63,6 +63,15 @@ internal static class WindowInspector
         "chromium"
     };
 
+    // Steam's CEF page can time out the first UIA selection read and then
+    // report an actually selected range as empty. Do not trust UIA there; the
+    // clipboard Ctrl+C path succeeds on the highlighted page text.
+    private static readonly HashSet<string> ClipboardFirstSteam = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "steamwebhelper",
+        "steam"
+    };
+
     private static readonly HashSet<string> TerminalProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "WindowsTerminal",
@@ -214,7 +223,8 @@ internal static class WindowInspector
     /// </summary>
     public static bool ShouldUseClipboardFirst(TargetWindowInfo target)
     {
-        if (ClipboardFirstPdfReaders.Contains(target.ProcessName))
+        if (ClipboardFirstPdfReaders.Contains(target.ProcessName)
+            || ClipboardFirstSteam.Contains(target.ProcessName))
         {
             return true;
         }

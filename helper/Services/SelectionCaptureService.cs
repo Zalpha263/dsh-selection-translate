@@ -78,7 +78,7 @@ internal sealed class SelectionCaptureService : IDisposable
         UiaReadResult? uia = null;
         if (WindowInspector.ShouldUseClipboardFirst(target))
         {
-            Diagnostics.Log("capture: clipboard-first for PDF selection");
+            Diagnostics.Log("capture: clipboard-first for this target");
         }
         else
         {

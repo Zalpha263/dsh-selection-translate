@@ -46,32 +46,6 @@ internal static class WindowInspector
         "TextInputHost"
     };
 
-    // Adobe's PDF reader does not provide a usable UIA TextPattern selection;
-    // its native Copy path is the correct source. Chromium PDF viewers expose a
-    // TextPattern, but its range endpoints can drift after PDF line normalization.
-    private static readonly HashSet<string> ClipboardFirstPdfReaders = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Acrobat",
-        "AcroRd32",
-        "AcrobatReader"
-    };
-
-    private static readonly HashSet<string> ClipboardFirstChromium = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "msedge",
-        "chrome",
-        "chromium"
-    };
-
-    // Steam's CEF page can time out the first UIA selection read and then
-    // report an actually selected range as empty. Do not trust UIA there; the
-    // clipboard Ctrl+C path succeeds on the highlighted page text.
-    private static readonly HashSet<string> ClipboardFirstSteam = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "steamwebhelper",
-        "steam"
-    };
-
     private static readonly HashSet<string> TerminalProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "WindowsTerminal",
@@ -214,30 +188,6 @@ internal static class WindowInspector
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// PDF selections whose native copy text must take priority over UIA:
-    /// Chromium's PDF TextPattern range is boundary-drifted, and Adobe's PDF
-    /// reader relies on its clipboard path for selected text.
-    /// </summary>
-    public static bool ShouldUseClipboardFirst(TargetWindowInfo target)
-    {
-        if (ClipboardFirstPdfReaders.Contains(target.ProcessName)
-            || ClipboardFirstSteam.Contains(target.ProcessName))
-        {
-            return true;
-        }
-
-        if (!ClipboardFirstChromium.Contains(target.ProcessName))
-        {
-            return false;
-        }
-
-        var title = new StringBuilder(512);
-        var length = NativeMethods.GetWindowTextW(target.Root, title, title.Capacity);
-        return length > 0 && title.ToString(0, Math.Min(length, title.Length))
-            .Contains(".pdf", StringComparison.OrdinalIgnoreCase);
     }
 
     public static string GetClassName(IntPtr hwnd)

@@ -9,8 +9,8 @@ using DshSelectionHelper.UI;
 namespace DshSelectionHelper.Core;
 
 /// <summary>
-/// Owns the single helper lifecycle: mouse gesture -> preflight -> translate
-/// button -> capture -> request/response UI. All mutable state is UI-thread
+/// Owns the single helper lifecycle: mouse gesture -> selection capture ->
+/// translate button -> request/response UI. All mutable state is UI-thread
 /// affine; worker-thread events are posted to the dispatcher and never mutate
 /// it directly.
 /// </summary>
@@ -40,12 +40,11 @@ internal sealed class AppController : IDisposable
     private int _disposed;
     private int _shutdownRequested;
 
-    // Hook / gesture / preflight state.
+    // Hook / gesture / selection state.
     private long _latestHookSerial;
     private int _epoch;
-    private CancellationTokenSource? _preflightCts;
-    private CancellationTokenSource? _captureCts;
-    private TargetWindowInfo? _pendingTarget;
+    private CancellationTokenSource? _selectionCts;
+    private PendingSelection? _pendingSelection;
     private PointAnchor _buttonAnchor = new(0, 0);
     private TranslateButtonWindow? _buttonWindow;
     private readonly CoalescedUiAction _buttonPosition;
@@ -374,7 +373,7 @@ internal sealed class AppController : IDisposable
     private void DisableUi()
     {
         InvalidateInteractions();
-        _pendingTarget = null;
+        _pendingSelection = null;
         HideButtonCore();
         HideToast();
         CloseCurrentTranslation(sendCancel: true);
@@ -401,29 +400,13 @@ internal sealed class AppController : IDisposable
     private void InvalidateInteractions()
     {
         _epoch++;
-        CancelPreflight();
-        CancelCapture();
+        CancelSelectionCapture();
     }
 
-    private void CancelPreflight()
+    private void CancelSelectionCapture()
     {
-        var cts = _preflightCts;
-        _preflightCts = null;
-        if (cts is not null)
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            catch
-            {
-            }
-        }
-    }
-
-    private void CancelCapture()
-    {
-        var cts = _captureCts;
+        var cts = _selectionCts;
+        _selectionCts = null;
         if (cts is not null)
         {
             try
@@ -445,14 +428,14 @@ internal sealed class AppController : IDisposable
         }
 
         InvalidateInteractions();
-        _pendingTarget = null;
+        _pendingSelection = null;
         HideButtonCore();
         if (!_enabled || _exiting)
         {
             return;
         }
 
-        StartPreflight(gesture, _epoch);
+        StartSelectionCapture(gesture, _epoch);
     }
 
     private void HandlePointerInterrupted(long serial)
@@ -463,19 +446,19 @@ internal sealed class AppController : IDisposable
         }
 
         InvalidateInteractions();
-        _pendingTarget = null;
+        _pendingSelection = null;
         HideButtonCore();
     }
 
-    private void StartPreflight(SelectionGesture gesture, int epoch)
+    private void StartSelectionCapture(SelectionGesture gesture, int epoch)
     {
-        CancelPreflight();
+        CancelSelectionCapture();
         var cts = new CancellationTokenSource();
-        _preflightCts = cts;
-        _ = PreflightAndShowButtonAsync(gesture, epoch, cts);
+        _selectionCts = cts;
+        _ = CaptureSelectionAndShowButtonAsync(gesture, epoch, cts);
     }
 
-    private async Task PreflightAndShowButtonAsync(SelectionGesture gesture, int epoch, CancellationTokenSource cts)
+    private async Task CaptureSelectionAndShowButtonAsync(SelectionGesture gesture, int epoch, CancellationTokenSource cts)
     {
         try
         {
@@ -487,28 +470,31 @@ internal sealed class AppController : IDisposable
             if (!WindowInspector.TryDescribeTarget(gesture.ReleasePoint, out var target, out var reason)
                 || target is null)
             {
-                Diagnostics.Log($"preflight skipped: target rejected reason={reason}");
+                Diagnostics.Log($"selection capture skipped: target rejected reason={reason}");
                 return;
             }
 
             if (WindowInspector.IsPasswordFieldAt(gesture.ReleasePoint))
             {
-                Diagnostics.Log("preflight skipped: password-box style");
+                Diagnostics.Log("selection capture skipped: password-box style");
                 return;
             }
 
-            var clipboardFirst = WindowInspector.ShouldUseClipboardFirst(target);
-            // UIA is also the preflight check: an empty range means this drag
-            // selected no text. It retries there briefly because Chromium can
-            // publish a just-made selection late. Clipboard-first PDF readers
-            // have no usable UIA selection and remain drag candidates.
-            if (!clipboardFirst
-                && !await _captures.HasTextSelectionAsync(gesture.ReleasePoint, cts.Token))
+            // One pipeline for every app: clipboard first, then UI Automation.
+            var result = await _captures.CaptureAsync(target, cts.Token);
+            if (result.Status != CaptureStatus.Success)
             {
-                Diagnostics.Log($"preflight skipped: no text selection process={target.ProcessName} point={target.PointClass}");
+                var detail = string.IsNullOrEmpty(result.ErrorMessage) ? string.Empty : $" error={result.ErrorMessage}";
+                Diagnostics.Log($"selection capture skipped: status={result.Status}{detail}");
                 return;
             }
-            if (clipboardFirst) Diagnostics.Log("preflight: clipboard-first gesture");
+
+            var text = (result.Text ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                Diagnostics.Log("selection capture skipped: empty text");
+                return;
+            }
 
             if (cts.IsCancellationRequested
                 || !_enabled
@@ -518,14 +504,14 @@ internal sealed class AppController : IDisposable
                 || WindowInspector.IsPasswordFieldAt(gesture.ReleasePoint)
                 || !WindowInspector.IsSourceStillForeground(target))
             {
-                Diagnostics.Log("preflight skipped: stale or foreground changed");
+                Diagnostics.Log("selection capture skipped: stale or foreground changed");
                 return;
             }
 
-            _pendingTarget = target;
+            _pendingSelection = new PendingSelection(target, text, result.ClipboardWarning);
             _buttonAnchor = new PointAnchor(gesture.ReleasePoint.X, gesture.ReleasePoint.Y);
             ShowButtonCore();
-            Diagnostics.Log($"button shown: process={target.ProcessName} root={target.RootClass} point={target.PointClass}");
+            Diagnostics.Log($"button shown: process={target.ProcessName} root={target.RootClass} point={target.PointClass} chars={text.Length}");
         }
         catch (OperationCanceledException)
         {
@@ -534,29 +520,18 @@ internal sealed class AppController : IDisposable
         {
             if (!_exiting)
             {
-                Diagnostics.LogException("selection preflight", exception);
+                Diagnostics.LogException("selection capture", exception);
             }
         }
         finally
         {
-            if (ReferenceEquals(_preflightCts, cts))
+            if (ReferenceEquals(_selectionCts, cts))
             {
-                _preflightCts = null;
+                _selectionCts = null;
             }
 
             cts.Dispose();
         }
-    }
-
-    private void HandleButtonPressed(long serial)
-    {
-        Diagnostics.Log("translate button pressed");
-        if (!AcceptHookSerial(serial))
-        {
-            return;
-        }
-
-        ActivatePendingButton();
     }
 
     private void OnButtonClickedFromUi()
@@ -569,30 +544,45 @@ internal sealed class AppController : IDisposable
     {
         if (!_enabled || _exiting)
         {
-            _pendingTarget = null;
+            _pendingSelection = null;
             HideButtonCore();
             return;
         }
 
-        var target = _pendingTarget;
+        var selection = _pendingSelection;
         InvalidateInteractions();
-        _pendingTarget = null;
+        _pendingSelection = null;
         HideButtonCore();
-        if (target is null)
+        if (selection is null)
         {
             return;
         }
 
+        var target = selection.Target;
+        var anchor = new PointAnchor(target.Anchor.X, target.Anchor.Y);
         if (!WindowInspector.IsSourceStillForeground(target))
         {
             Diagnostics.Log("button ignored: source window no longer foreground");
-            ShowLocalError("源窗口已失去焦点，请重新选择文字", new PointAnchor(target.Anchor.X, target.Anchor.Y));
+            ShowLocalError("源窗口已失去焦点，请重新选择文字", anchor);
             return;
         }
 
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _captureCts = cts;
-        _ = CaptureAndTranslateAsync(target, _epoch, cts);
+        if (selection.Text.Length > _maxChars)
+        {
+            ShowLocalError(
+                $"所选文字过长（{selection.Text.Length:N0} > {_maxChars:N0} 字符）",
+                anchor);
+            return;
+        }
+
+        if (!ContainsAsciiLatin(selection.Text))
+        {
+            ShowLocalError("所选内容不含英文", anchor);
+            return;
+        }
+
+        StartNewTranslation(selection.Text, selection.ClipboardWarning, _buttonAnchor);
+        Diagnostics.Log($"translation displayed and request queued: chars={selection.Text.Length} process={target.ProcessName}");
     }
 
     // ---------------------------------------------------------------------
@@ -601,7 +591,7 @@ internal sealed class AppController : IDisposable
 
     private void ShowButtonCore()
     {
-        if (!_enabled || _exiting || _pendingTarget is null)
+        if (!_enabled || _exiting || _pendingSelection is null)
         {
             return;
         }
@@ -631,7 +621,7 @@ internal sealed class AppController : IDisposable
         {
             Diagnostics.LogException("show translate button", exception);
             InvalidateInteractions();
-            _pendingTarget = null;
+            _pendingSelection = null;
             HideButtonCore();
         }
     }
@@ -641,14 +631,14 @@ internal sealed class AppController : IDisposable
         if (_exiting) return;
         _buttonPosition.Schedule(() =>
         {
-            if (_buttonWindow?.IsVisible == true && _pendingTarget is not null) PositionButtonNow();
+            if (_buttonWindow?.IsVisible == true && _pendingSelection is not null) PositionButtonNow();
         });
     }
 
     private void PositionButtonNow()
     {
         var window = _buttonWindow;
-        if (window is null || !window.IsVisible || _pendingTarget is null || _buttonPositioning)
+        if (window is null || !window.IsVisible || _pendingSelection is null || _buttonPositioning)
         {
             return;
         }
@@ -695,105 +685,23 @@ internal sealed class AppController : IDisposable
 
     private void OnFocusLossTick(object? sender, EventArgs e)
     {
-        if (!_enabled || _exiting || _pendingTarget is null || _buttonWindow?.IsVisible != true)
+        if (!_enabled || _exiting || _pendingSelection is null || _buttonWindow?.IsVisible != true)
         {
             _focusLossTimer.Stop();
             return;
         }
 
-        if (!WindowInspector.IsSourceStillForeground(_pendingTarget))
+        if (!WindowInspector.IsSourceStillForeground(_pendingSelection.Target))
         {
             InvalidateInteractions();
-            _pendingTarget = null;
+            _pendingSelection = null;
             HideButtonCore();
         }
     }
 
     // ---------------------------------------------------------------------
-    // Capture and validation.
+    // Validation.
     // ---------------------------------------------------------------------
-
-    private async Task CaptureAndTranslateAsync(TargetWindowInfo target, int epoch, CancellationTokenSource cts)
-    {
-        try
-        {
-            var result = await _captures.CaptureAsync(target, cts.Token);
-            var failure = string.IsNullOrEmpty(result.ErrorMessage) ? string.Empty : $" error={result.ErrorMessage}";
-            Diagnostics.Log($"capture finished: status={result.Status} chars={(result.Text ?? string.Empty).Length} clipboardWarning={result.ClipboardWarning is not null}{failure}");
-            if (_exiting || !_enabled || epoch != _epoch)
-            {
-                return;
-            }
-
-            switch (result.Status)
-            {
-                case CaptureStatus.Cancelled:
-                    return;
-                case CaptureStatus.Password:
-                    ShowLocalError("无法读取密码框中的内容", new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                    return;
-                case CaptureStatus.Failed:
-                    ShowLocalError(result.ErrorMessage ?? "取词失败，请重试", new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                    return;
-            }
-
-            var text = (result.Text ?? string.Empty).Trim();
-            if (text.Length == 0)
-            {
-                ShowLocalError("未取到可翻译的文字", new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                return;
-            }
-
-            if (text.Length > _maxChars)
-            {
-                ShowLocalError(
-                    $"所选文字过长（{text.Length:N0} > {_maxChars:N0} 字符）",
-                    new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                return;
-            }
-
-            if (!ContainsAsciiLatin(text))
-            {
-                ShowLocalError("所选内容不含英文", new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                return;
-            }
-
-            if (!WindowInspector.IsSourceStillForeground(target))
-            {
-                ShowLocalError("源窗口已失去焦点，已取消翻译", new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                return;
-            }
-
-            StartNewTranslation(text, result.ClipboardWarning, new PointAnchor(target.Anchor.X, target.Anchor.Y));
-            Diagnostics.Log($"translation displayed and request queued: chars={text.Length} process={target.ProcessName}");
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (ObjectDisposedException) when (_exiting)
-        {
-        }
-        catch (Exception exception)
-        {
-            if (!_exiting)
-            {
-                Diagnostics.LogException("selection capture", exception);
-                if (epoch == _epoch && _enabled)
-                {
-                    ShowLocalError("取词失败，请重试", new PointAnchor(target.Anchor.X, target.Anchor.Y));
-                }
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(_captureCts, cts))
-            {
-                _captureCts = null;
-            }
-
-            cts.Dispose();
-        }
-    }
 
     private static bool ContainsAsciiLatin(string text)
     {
@@ -1250,15 +1158,14 @@ internal sealed class AppController : IDisposable
         _epoch++;
         _focusLossTimer.Stop();
         _toastTimer.Stop();
-        CancelPreflight();
-        CancelCapture();
+        CancelSelectionCapture();
 
         _mouseHook.GestureDetected -= OnGestureFromHook;
         _mouseHook.PointerInterrupted -= OnPointerInterruptedFromHook;
         _mouseHook.SetButtonRegion(null);
         _mouseHook.Dispose();
 
-        _pendingTarget = null;
+        _pendingSelection = null;
         CloseCurrentTranslation(sendCancel: false);
 
         if (_toastWindow is not null)
@@ -1318,6 +1225,11 @@ internal sealed class AppController : IDisposable
             }));
         }
     }
+
+    private sealed record PendingSelection(
+        TargetWindowInfo Target,
+        string Text,
+        string? ClipboardWarning);
 
     private readonly record struct PointAnchor(int X, int Y);
 }

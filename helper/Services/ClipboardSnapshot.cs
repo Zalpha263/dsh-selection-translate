@@ -4,12 +4,11 @@ using DshSelectionHelper.Native;
 namespace DshSelectionHelper.Services;
 
 /// <summary>
-/// Eager, all-or-nothing snapshot of the Windows clipboard. Common global-memory
-/// formats (Unicode/ANSI text, HTML Format, Rich Text Format, DIB/DIBV5, HDROP,
-/// PNG, and other registered formats) are copied byte-for-byte; bitmap, palette,
-/// and metafile handles are duplicated. If any present format cannot be safely
-/// copied, capture fails BEFORE any clipboard mutation, so the user can be told
-/// explicitly instead of silently losing clipboard data.
+/// Best-effort snapshot of the Windows clipboard. Common global-memory formats
+/// (Unicode/ANSI text, HTML Format, Rich Text Format, DIB/DIBV5, HDROP, PNG, and
+/// other registered formats) are copied byte-for-byte; bitmap, palette, and
+/// metafile handles are duplicated. A format that cannot be copied safely is
+/// skipped and counted instead of blocking text capture for every other format.
 /// </summary>
 internal sealed class ClipboardSnapshot : IDisposable
 {
@@ -40,9 +39,13 @@ internal sealed class ClipboardSnapshot : IDisposable
     private readonly List<Item> _items;
     private bool _disposed;
 
-    private ClipboardSnapshot(List<Item> items)
+    /// <summary>Formats present in the original clipboard that could not be captured.</summary>
+    public int SkippedFormatCount { get; }
+
+    private ClipboardSnapshot(List<Item> items, int skippedFormatCount)
     {
         _items = items;
+        SkippedFormatCount = skippedFormatCount;
     }
 
     public int FormatCount => _items.Count;
@@ -52,6 +55,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         snapshot = null;
         error = string.Empty;
         var items = new List<Item>();
+        var skippedFormatCount = 0;
 
         var opened = false;
         for (var attempt = 0; attempt < 7; attempt++)
@@ -83,7 +87,13 @@ internal sealed class ClipboardSnapshot : IDisposable
                 {
                     if (Marshal.GetLastWin32Error() != 0)
                     {
-                        error = "无法枚举剪贴板内容，已取消取词";
+                        error = "无法枚举剪贴板内容";
+                        return false;
+                    }
+
+                    if (items.Count == 0 && skippedFormatCount > 0)
+                    {
+                        error = "剪贴板原内容无法安全备份";
                         return false;
                     }
 
@@ -93,7 +103,8 @@ internal sealed class ClipboardSnapshot : IDisposable
 
                 if (!TryCaptureFormat(format, out var item, out error))
                 {
-                    return false;
+                    skippedFormatCount++;
+                    continue;
                 }
 
                 if (item is not null)
@@ -104,7 +115,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         }
         catch (Exception exception) when (exception is OutOfMemoryException or OverflowException or ExternalException)
         {
-            error = "剪贴板内容过大或无法备份，已取消取词";
+            error = "剪贴板内容过大或无法备份";
             return false;
         }
         finally
@@ -121,7 +132,7 @@ internal sealed class ClipboardSnapshot : IDisposable
             }
         }
 
-        snapshot = new ClipboardSnapshot(items);
+        snapshot = new ClipboardSnapshot(items, skippedFormatCount);
         return true;
     }
 
@@ -147,13 +158,13 @@ internal sealed class ClipboardSnapshot : IDisposable
                         return TryCaptureGlobal(format, out item, out error);
                     }
 
-                    error = "剪贴板含有暂不支持备份的格式，已取消取词";
+                    error = "剪贴板含有暂不支持备份的格式";
                     return false;
             }
         }
         catch (Exception exception) when (exception is OutOfMemoryException or OverflowException or ExternalException)
         {
-            error = "剪贴板内容过大或无法备份，已取消取词";
+            error = "剪贴板内容过大或无法备份";
             return false;
         }
     }
@@ -187,7 +198,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var source = NativeMethods.GetClipboardData(format);
         if (source == IntPtr.Zero)
         {
-            error = "无法读取剪贴板内容，已取消取词";
+            error = "无法读取剪贴板内容";
             return false;
         }
 
@@ -201,7 +212,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var pointer = NativeMethods.GlobalLock(source);
         if (pointer == IntPtr.Zero)
         {
-            error = "无法读取剪贴板内容，已取消取词";
+            error = "无法读取剪贴板内容";
             return false;
         }
 
@@ -228,14 +239,14 @@ internal sealed class ClipboardSnapshot : IDisposable
             || bitmap.bmWidth <= 0
             || bitmap.bmHeight <= 0)
         {
-            error = "剪贴板中的图片无法备份，已取消取词";
+            error = "剪贴板中的图片无法备份";
             return false;
         }
 
         var copy = NativeMethods.CopyImage(source, NativeMethods.IMAGE_BITMAP, bitmap.bmWidth, bitmap.bmHeight, 0);
         if (copy == IntPtr.Zero)
         {
-            error = "剪贴板中的图片无法备份，已取消取词";
+            error = "剪贴板中的图片无法备份";
             return false;
         }
 
@@ -257,7 +268,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var source = NativeMethods.GetClipboardData(format);
         if (source == IntPtr.Zero)
         {
-            error = "剪贴板中的调色板无法备份，已取消取词";
+            error = "剪贴板中的调色板无法备份";
             return false;
         }
 
@@ -268,14 +279,14 @@ internal sealed class ClipboardSnapshot : IDisposable
             var copied = NativeMethods.GetObjectRaw(source, capacity, buffer);
             if (copied < 4)
             {
-                error = "剪贴板中的调色板无法备份，已取消取词";
+                error = "剪贴板中的调色板无法备份";
                 return false;
             }
 
             var entries = Marshal.ReadInt16(buffer, 2) & 0xFFFF;
             if (entries > 256)
             {
-                error = "剪贴板中的调色板无法备份，已取消取词";
+                error = "剪贴板中的调色板无法备份";
                 return false;
             }
 
@@ -287,7 +298,7 @@ internal sealed class ClipboardSnapshot : IDisposable
             var check = CreatePaletteFromBytes(bytes);
             if (check == IntPtr.Zero)
             {
-                error = "剪贴板中的调色板无法备份，已取消取词";
+                error = "剪贴板中的调色板无法备份";
                 return false;
             }
 
@@ -309,7 +320,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var copy = source != IntPtr.Zero ? NativeMethods.CopyEnhMetaFileW(source, null) : IntPtr.Zero;
         if (copy == IntPtr.Zero)
         {
-            error = "剪贴板中的图元文件无法备份，已取消取词";
+            error = "剪贴板中的图元文件无法备份";
             return false;
         }
 
@@ -324,7 +335,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var source = NativeMethods.GetClipboardData(format);
         if (source == IntPtr.Zero || NativeMethods.GlobalSize(source) < (nuint)Marshal.SizeOf<METAFILEPICT>())
         {
-            error = "剪贴板中的图元文件无法备份，已取消取词";
+            error = "剪贴板中的图元文件无法备份";
             return false;
         }
 
@@ -332,7 +343,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var pointer = NativeMethods.GlobalLock(source);
         if (pointer == IntPtr.Zero)
         {
-            error = "剪贴板中的图元文件无法备份，已取消取词";
+            error = "剪贴板中的图元文件无法备份";
             return false;
         }
 
@@ -348,7 +359,7 @@ internal sealed class ClipboardSnapshot : IDisposable
         var copy = picture.hMF != IntPtr.Zero ? NativeMethods.CopyMetaFileW(picture.hMF, null) : IntPtr.Zero;
         if (copy == IntPtr.Zero)
         {
-            error = "剪贴板中的图元文件无法备份，已取消取词";
+            error = "剪贴板中的图元文件无法备份";
             return false;
         }
 

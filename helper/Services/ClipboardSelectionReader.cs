@@ -5,13 +5,13 @@ using DshSelectionHelper.Native;
 namespace DshSelectionHelper.Services;
 
 /// <summary>
-/// UIA-free fallback: snapshot every clipboard format, synthesize the source
-/// application's copy shortcut, wait for the clipboard sequence number to
-/// change, read UnicodeText, then restore the snapshot. Once SendInput has
-/// been called, cleanup is never cancelled: the clipboard is always restored
+/// Primary selection reader for every app: snapshot the clipboard, synthesize
+/// the source application's copy shortcut, wait for the clipboard sequence
+/// number to change, read UnicodeText, then restore the snapshot. Once SendInput
+/// has been called, cleanup is never cancelled: the clipboard is always restored
 /// before another selection attempt or shutdown may proceed.
 /// </summary>
-internal static class ClipboardFallbackReader
+internal static class ClipboardSelectionReader
 {
     private const int CopyWaitTimeoutMs = 1200;
     private const int CopyWaitIntervalMs = 15;
@@ -80,13 +80,15 @@ internal static class ClipboardFallbackReader
             }
 
             var restored = snapshot!.TryRestore(out _);
-            Diagnostics.Log($"clipboard fallback: changed={changed} chars={(text ?? string.Empty).Length} read={outcome} restored={restored} elapsedMs={Environment.TickCount64 - started}");
+            Diagnostics.Log($"capture: source=clipboard changed={changed} chars={(text ?? string.Empty).Length} read={outcome} restored={restored} skippedFormats={snapshot.SkippedFormatCount} elapsedMs={Environment.TickCount64 - started}");
+
+            var warning = restored && snapshot.SkippedFormatCount == 0 ? null : RestoreWarning;
 
             if (!string.IsNullOrEmpty(text))
             {
-                return restored
+                return warning is null
                     ? CaptureResult.Success(text)
-                    : CaptureResult.Success(text, RestoreWarning);
+                    : CaptureResult.Success(text, warning);
             }
 
             if (!restored)
@@ -96,12 +98,14 @@ internal static class ClipboardFallbackReader
 
             if (!changed)
             {
-                return CaptureResult.Failed("未能复制所选文字（剪贴板没有变化）");
+                return CaptureResult.Failed("未能复制所选文字（剪贴板没有变化）", warning);
             }
 
-            return CaptureResult.Failed(outcome == ClipboardReadOutcome.Busy
-                ? "剪贴板被占用，读取复制结果失败，请重试"
-                : "未取到文字：所选内容不是可复制的文本");
+            return CaptureResult.Failed(
+                outcome == ClipboardReadOutcome.Busy
+                    ? "剪贴板被占用，读取复制结果失败，请重试"
+                    : "未取到文字：所选内容不是可复制的文本",
+                warning);
         }
     }
 

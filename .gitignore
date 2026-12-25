@@ -2,9 +2,11 @@
 node_modules/
 .pnpm-store/
 
-# Generated helper build outputs (run `pnpm run build:helper`)
+# Generated helper build outputs (run `npm run build:helper`)
 helper/bin/
 helper/obj/
+helper/tests/**/bin/
+helper/tests/**/obj/
 bin/
 
 # Packed installers

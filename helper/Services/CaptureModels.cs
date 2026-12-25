@@ -19,9 +19,9 @@ internal sealed record CaptureResult(
         return new CaptureResult(CaptureStatus.Success, text, null, clipboardWarning);
     }
 
-    public static CaptureResult Failed(string message)
+    public static CaptureResult Failed(string message, string? clipboardWarning = null)
     {
-        return new CaptureResult(CaptureStatus.Failed, null, message);
+        return new CaptureResult(CaptureStatus.Failed, null, message, clipboardWarning);
     }
 
     public static CaptureResult Password()

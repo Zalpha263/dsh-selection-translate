@@ -4,112 +4,87 @@ using DshSelectionHelper.Core;
 namespace DshSelectionHelper.Services;
 
 /// <summary>
-/// Tries UIA first with a hard wall-clock bound, then safely degrades to the
-/// clipboard copy fallback. A single gate serializes clipboard mutations so two
-/// captures can never interleave backup/restore and destroy the user's clipboard.
+/// The one selection pipeline used by every app. It reads the current selection
+/// with a temporary copy shortcut, then falls back to UI Automation when the
+/// copy route yields no text. A gate serializes clipboard transactions so two
+/// captures cannot interleave backup/restore and corrupt the user's clipboard.
 /// </summary>
 internal sealed class SelectionCaptureService : IDisposable
 {
-    private static readonly TimeSpan UiaExtractionTimeout = TimeSpan.FromMilliseconds(700);
-    private static readonly TimeSpan UiaCheckTimeout = TimeSpan.FromMilliseconds(420);
-    private static readonly TimeSpan SelectionSettleTimeout = TimeSpan.FromMilliseconds(650);
-    private static readonly TimeSpan SelectionSettleInterval = TimeSpan.FromMilliseconds(60);
+    private static readonly TimeSpan SelectionSettleDelay = TimeSpan.FromMilliseconds(45);
+    private static readonly TimeSpan UiaReadTimeout = TimeSpan.FromMilliseconds(700);
 
     private readonly SemaphoreSlim _clipboardGate = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly Func<TargetWindowInfo, CancellationToken, Task<CaptureResult>> _readClipboard;
+    private readonly Func<TargetWindowInfo, CancellationToken, Task<CaptureResult>> _readUia;
     private int _disposed;
 
+    public SelectionCaptureService()
+    {
+        _readClipboard = (target, token) => CaptureViaClipboardAsync(target, token);
+        _readUia = CaptureViaUiaAsync;
+    }
+
+    /// <summary>Test seam: run the same ordering with deterministic read stages.</summary>
+    internal SelectionCaptureService(
+        Func<TargetWindowInfo, CancellationToken, Task<CaptureResult>> readClipboard,
+        Func<TargetWindowInfo, CancellationToken, Task<CaptureResult>> readUia)
+    {
+        _readClipboard = readClipboard;
+        _readUia = readUia;
+    }
+
     /// <summary>
-    /// Decide whether a gesture actually produced a text selection before showing
-    /// the Translate button. Unknown UIA providers remain candidates so clipboard-
-    /// fallback apps do not regress; a provider that answers empty is respected.
+    /// Reads one candidate selection after the mouse gesture has finished.
+    /// Clipboard is the primary route for every app. Only when it produces no
+    /// text do we try UI Automation, whose selection support varies by provider.
     /// </summary>
-    public async Task<bool> HasTextSelectionAsync(POINT point, CancellationToken cancellationToken)
-    {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-        var started = Environment.TickCount64;
-        var attempts = 0;
-        while (!linked.IsCancellationRequested)
-        {
-            attempts++;
-            var read = await TryReadUiaSelectionAsync(point, UiaCheckTimeout, linked.Token).ConfigureAwait(false);
-            if (read is null) return true; // A slow provider is not proof of an empty selection.
-            if (read.Kind == UiaReadKind.Text && !string.IsNullOrWhiteSpace(read.Text))
-            {
-                if (attempts > 1) Diagnostics.Log($"selection check: text after attempts={attempts}");
-                return true;
-            }
-            if (read.Kind == UiaReadKind.Unavailable) return true;
-            if (read.Kind == UiaReadKind.Password) return false;
-
-            // Chromium can publish the just-made selection to UIA a little late
-            // (observed in its DSH input field). Retry briefly instead of losing
-            // a valid drag on the first empty answer.
-            if (Environment.TickCount64 - started >= SelectionSettleTimeout.TotalMilliseconds) break;
-            await Task.Delay(SelectionSettleInterval, linked.Token).ConfigureAwait(false);
-        }
-
-        Diagnostics.Log($"selection check: empty after attempts={attempts}");
-        return false;
-    }
-
-    /// <summary>Runs one UIA read off the UI thread; null means its timeout elapsed.</summary>
-    private static async Task<UiaReadResult?> TryReadUiaSelectionAsync(
-        POINT point, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        var readTask = Task.Run(() => UiaTextReader.ReadSelectionCore(point), CancellationToken.None);
-        try
-        {
-            return await readTask.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            // A hung provider must not block retry or the clipboard fallback.
-            return null;
-        }
-    }
-
     public async Task<CaptureResult> CaptureAsync(TargetWindowInfo target, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         var token = linked.Token;
 
-        UiaReadResult? uia = null;
-        if (WindowInspector.ShouldUseClipboardFirst(target))
+        try
         {
-            Diagnostics.Log("capture: clipboard-first for this target");
-        }
-        else
-        {
-            try
+            // Give the target app time to commit the selection after mouse-up.
+            await Task.Delay(SelectionSettleDelay, token).ConfigureAwait(false);
+
+            var clipboard = await _readClipboard(target, token).ConfigureAwait(false);
+            if (clipboard.Status != CaptureStatus.Failed)
             {
-                uia = await TryReadUiaSelectionAsync(target.Anchor, UiaExtractionTimeout, token).ConfigureAwait(false);
+                return clipboard;
             }
-            catch (OperationCanceledException)
+
+            if (token.IsCancellationRequested)
             {
                 return CaptureResult.Cancelled();
             }
-        }
 
-        if (uia is not null)
-        {
-            if (uia.Kind == UiaReadKind.Password)
+            Diagnostics.Log("capture: clipboard found no text; trying UIA");
+            var uia = await _readUia(target, token).ConfigureAwait(false);
+            if (uia.Status == CaptureStatus.Failed)
             {
-                return CaptureResult.Password();
+                return clipboard;
             }
 
-            if (uia.Kind == UiaReadKind.Text && !string.IsNullOrWhiteSpace(uia.Text))
+            if (uia.Status == CaptureStatus.Success && clipboard.ClipboardWarning is not null)
             {
-                return CaptureResult.Success(uia.Text);
+                return uia with { ClipboardWarning = clipboard.ClipboardWarning };
             }
-        }
 
-        if (token.IsCancellationRequested)
+            return uia;
+        }
+        catch (OperationCanceledException)
         {
             return CaptureResult.Cancelled();
         }
+    }
 
+    private async Task<CaptureResult> CaptureViaClipboardAsync(
+        TargetWindowInfo target, CancellationToken token)
+    {
         try
         {
             await _clipboardGate.WaitAsync(token).ConfigureAwait(false);
@@ -126,16 +101,63 @@ internal sealed class SelectionCaptureService : IDisposable
                 return CaptureResult.Cancelled();
             }
 
-            return await ClipboardFallbackReader.TryReadAsync(target, token).ConfigureAwait(false);
+            return await ClipboardSelectionReader.TryReadAsync(target, token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            Diagnostics.LogException("clipboard fallback", exception);
+            Diagnostics.LogException("clipboard capture", exception);
             return CaptureResult.Failed("取词失败，请重试");
         }
         finally
         {
             _clipboardGate.Release();
+        }
+    }
+
+    private static async Task<CaptureResult> CaptureViaUiaAsync(
+        TargetWindowInfo target, CancellationToken token)
+    {
+        try
+        {
+            var read = await TryReadUiaSelectionAsync(target.Anchor, UiaReadTimeout, token).ConfigureAwait(false);
+            if (read is null)
+            {
+                Diagnostics.Log("capture: UIA timed out");
+                return CaptureResult.Failed("读取选区超时");
+            }
+
+            if (read.Kind == UiaReadKind.Password)
+            {
+                return CaptureResult.Password();
+            }
+
+            if (read.Kind == UiaReadKind.Text && !string.IsNullOrWhiteSpace(read.Text))
+            {
+                Diagnostics.Log($"capture: source=uia chars={read.Text.Length}");
+                return CaptureResult.Success(read.Text);
+            }
+
+            return CaptureResult.Failed("未从辅助功能接口读到选区文字。");
+        }
+        catch (OperationCanceledException)
+        {
+            return CaptureResult.Cancelled();
+        }
+    }
+
+    /// <summary>Runs one UIA read off the UI thread; null means its timeout elapsed.</summary>
+    private static async Task<UiaReadResult?> TryReadUiaSelectionAsync(
+        POINT point, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var readTask = Task.Run(() => UiaTextReader.ReadSelectionCore(point), CancellationToken.None);
+        try
+        {
+            return await readTask.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // A hung provider must not block the UIA fallback.
+            return null;
         }
     }
 

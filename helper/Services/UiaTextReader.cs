@@ -15,9 +15,9 @@ internal enum UiaReadKind
 internal sealed record UiaReadResult(UiaReadKind Kind, string Text = "");
 
 /// <summary>
-/// UI Automation access is always called from an MTA worker, never the UI thread
-/// or the mouse-hook thread. The same selection read answers both the existence
-/// preflight and final capture; preflight never logs or sends its text.
+/// UI Automation is the fallback after the clipboard capture path. It is always
+/// called from an MTA worker, never the UI thread or the mouse-hook thread; the
+/// caller never logs or sends its text until the user clicks Translate.
 /// </summary>
 internal static class UiaTextReader
 {

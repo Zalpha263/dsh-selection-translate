@@ -38,8 +38,8 @@ dsh plugin add <path-to-dsh-selection-translate-0.1.2.tgz>
 ```powershell
 git clone https://github.com/Zalpha263/dsh-selection-translate.git
 cd dsh-selection-translate
-pnpm install                         # 开发依赖
-pnpm run build:helper                # 生成 bin\win-x64 助手
+npm install                          # 开发依赖
+npm run build:helper                 # 生成 bin\win-x64 助手
 dsh plugin add .
 ```
 
@@ -74,11 +74,13 @@ dsh plugin add .
 ## 开发
 
 ```powershell
-pnpm install                         # Host 测试/协议开发依赖
-pnpm run build:helper                # dotnet publish → bin\win-x64
-pnpm test                            # node --test test/*.test.mjs
-pnpm pack                            # 打包含 bin\win-x64 的可安装 tarball
+npm install                          # Host 测试/协议开发依赖（必须用 npm，平铺 node_modules）
+npm run build:helper                 # dotnet publish → bin\win-x64
+npm test                             # node --test test/*.test.mjs
+npm pack                             # 打包含 bin\win-x64 的可安装 tarball
 ```
+
+> 依赖必须用 `npm install` 安装（以 `package-lock.json` 为准）。当前 Windows / Node 下 pnpm 的链接式 `node_modules` 会让 `@deepseek-ai/cordis` 解析不到 `@deepseek-ai/cosmokit`，Host 半区导入失败，划词助手不会启动。
 
 需要 Node.js 与 .NET 10 SDK（Windows Desktop）。发布目录包含 exe 和 5 个 WPF 原生 DLL，最终用户不需要安装 .NET 或 Node。`scripts/build-helper.mjs` 调用 `dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true`，不使用安装期构建脚本。
 
@@ -124,3 +126,4 @@ MITNC-1.0，见 [LICENSE](LICENSE)。
 
 ### v0.1.2
 - **放宽 DSH 安装兼容下限**：`engines.dsh` 与 `@deepseek-ai/dsh-typert-protocol` peer 范围改为 **`>=0.3.0-rc.1 <0.4.0-0`**（此前为 rc.4）。`lib/` 无改动；逐项核对 0.3.0-rc.1 发布包中实际使用的 Host/Client 契约，并同步开发依赖基线到 0.3.0-rc.1。
+- **修复 Host 半区无法加载**：Windows 下 `pnpm install` 的链接式 `node_modules` 会让 `@deepseek-ai/cordis` 找不到 `@deepseek-ai/cosmokit`，划词助手不会启动。开发安装改用 `npm install` 的平铺依赖，并改以 `package-lock.json` 锁定、移除 `pnpm-lock.yaml`。
